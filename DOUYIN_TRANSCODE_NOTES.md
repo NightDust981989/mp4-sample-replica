@@ -35,6 +35,7 @@
 17. ❌ creator 网页通道（7.10）：同一文件网页上传后预览资源与本地 SHA-256 一致，但发布后 `transend` 返回 720p30 / 1.58 Mbps / 3,361,579 B，和 App 通道完全一样 → 通道不改变闸门；`create_v2` 也没有画质字段。API 侧暂时没有可用的原画开关。
 18. ❌ 干净文件合规测试（7.11）：未打补丁的 720p 2.4 Mbps 和 1080p60 25 Mbps（faststart、H.264 High、AAC 48k）都被重编码成 `bvc0ot` 码流，没有 remux、没有 original；“参数合规即免转码”不成立。同一 1080p60 25 Mbps 源加 ghost 后才是 `original_1080_0` → 触发条件是 ghost 密度，不是参数合规或高码率。
 19. ✅ 4K60 透传（7.12）：826 MB 的 120 fps 工程片压到 4K60 / 26 Mbps（CRF 18），加 9,112 ghosts（密度 9.2）后拿到 `original_2160_0`，下发 53,710,670 B，MD5 与本地相同。ghost 方法在 4K60 26 Mbps 上同样有效。
+20. ✅ 发现并复刻 **Compressbase**（第 12 节）：只把旧 `moov` 变同尺寸 `free`、新 `moov` 追加尾部并加 `©cmt="Patched by Compressbase"`，零 ghost、零音频改动；两份 1080p60 25 Mbps 实拍样本逐字节复现。它说明 **moov 后置本身可能是闸门触发条件**，待同源文件验证。
 
 ---
 
@@ -46,8 +47,9 @@
 | `shoreuploader_v203.py` | v2.0.3 | 视频 `stsz`/`stco`/`stsc` 注入 8 字节空壳样本 | `ShoreUploader-v2.0.3`、`shoreuploader-coded` |
 | `shoreuploader_v04.py` | v0.4 | 音频轨 18 个空壳 + 克隆音频轨 + 125 字节尾 | `Lavf62.3.100`、`Patched By ShoreUploader` |
 | `tikquick_v25.py` | TikQuick v25 | 旧 `moov` 原地变 `free`，新 `moov` 追加到尾部；音频最后 4 个样本改成 4×15 B 空壳 | `ZETA_OPTIMIZED/3`、`TikQuick Quality Method ... v25` |
+| `compressbase.py` | Compressbase | 旧 `moov` 原地变同尺寸 `free`，新 `moov` 追加尾部；只在 `udta` 追加一个标签 | `©cmt = Patched by Compressbase` |
 
-四个脚本都只改容器、不动 `mdat` 里的音视频数据。`README.md` 里有逐字段的算法说明和逐字节验证结果；TikQuick 不是 ShoreUploader 系列，是另一个线上工具（第 10 节）。
+五个脚本都只改容器、不动 `mdat` 里的音视频数据。`README.md` 里有逐字段的算法说明和逐字节验证结果；TikQuick 和 Compressbase 都不是 ShoreUploader 系列，是另外的线上工具（第 10、12 节）。
 
 **已验证的本地样本**（不随仓库提交，`.gitignore` 忽略 `*.mp4`）：
 
@@ -424,6 +426,7 @@ ffmpeg -itsscale 2 -i input.mp4 -c:v copy -c:a copy output.mp4
 | NoBlur | 样本表 10× 膨胀 + dummy sizes | `stts/stsz/stco/stsc` | 否 | 声称“高密度内容跳过激进重压缩”；无独立验证 |
 | tiktok-lossless-upload | 静音 AAC 尾 + 重复音轨；`legacy` 10× 音频膨胀 | 音频表/`mvhd`/尾部 | 否 | 偏 TikTok；有 184,100 B 尾部、`©cmt` |
 | TikQuick v25 | 旧 `moov` 原地变 `free`，新 `moov` 追加尾部；音频最后 4 个样本改成 4×15 B 空壳 | 音频表 + `moov` 布局 + `udta` | 否 | `ZETA_OPTIMIZED/3` 签名；视频轨 0 ghost；已复刻并逐字节验证（第 10 节） |
+| Compressbase | 旧 `moov` 原地变同尺寸 `free`，新 `moov` 追加尾部；只追加 `udta/meta/©cmt` | `moov` 布局 + `udta` | 否 | 无 ghost、无音频改动；2026-12-08 两份 1080p60 25 Mbps 实拍样本逐字节复刻（第 12 节） |
 | TikTok-FPS-Compression-Bypasser | 按 `30/fps` 缩放 `mvhd/mdhd` 的 timescale+duration | 容器头 | 否（但声明 fps 变） | 不改样本时间戳，实际帧率可能没变；可信度存疑 |
 | TikTok-prep | 重编码 H.264 Main/BT.709 + 假 SEI + `©too` JSON | 码流+容器 | 否（重编码） | 不是透传，是伪装 |
 | `-itsscale` | 输入时间戳整体缩放 | 容器时间戳 | **是** | 0.5×/2×；不产生 ghost；窄场景 |
@@ -653,6 +656,7 @@ v2.0.3 的 ghost 数可以用第三个参数显式指定；站点默认的 `size
 21. 🔬 720p30 密度 5.0（2,550 ghosts）失败、1080p30 密度 5.21（2,655 ghosts）通过：阈值到底随 fps、分辨率还是 ghost 绝对数变化？需要用 720p30 + 9,112 ghosts 和 1080p30 + 2,550 ghosts 交叉验证。
 22. 🔬 上传通道/账号设置会不会改变闸门：creator 网页通道已验证**无效**（7.10，仍转码成 3,361,579 B / 1.58 Mbps，与 App 一致）；还剩 App「高清上传/蓝光」和剪映直传未测。
 23. 🔬 干净的 1080p60 25 Mbps 为什么只得到 720p 两档、连 1080p 档都没有？是合成内容 `vqs_origin=0`/分析失败后的默认梯子，还是 60fps H.264 源本来就不生成 1080p 档？需要一条干净的 1080p30/60 实拍内容对照。
+24. 🔬 Compressbase 的 moov 后置是否单独足够：把干净的 `hi_src.mp4`（1080p60 25 Mbps）和 `compressed.mp4`（4K60 26 Mbps）走一遍 `compressbase.py`，上传看是否 original。如果 1080p 过而 4K 不过，说明布局触发还与规格有关。
 15. 🔬 音频档位选择规则：为什么同为 H.264 的 `normal_1080_0` 配 HE-AACv2 31 kbps，而 `normal_720_0` 配 AAC-LC 64 kbps？是 ABR 设计、源音频属性，还是按 gear 的音频索引分配？
 16. 🔬 平台是否按内容哈希秒传？把同一 `mdat` 用不同容器封装（不同 `moov`/`ftyp`）上传，是否仍然 original-only。
 
@@ -980,8 +984,36 @@ python -I tools/probe_tables.py file.mp4
 
 ---
 
-## 12. 变更记录
+## 12. Compressbase 复刻（2026-12-08）
 
+样本：`n1ko.amv_2026-12-08-15-08-44_1796713724745.mp4`（65,870,553 B，MD5 `2d5fd5cd…`）和 `n1ko.amv_2026-12-08-15-10-58_1796713858489.mp4`（48,672,910 B，MD5 `dc57a3e3…`），从抖音下载。两条都是 1080×1920 60 fps、H.264 High（`x264 - core 165 r3222`、`Lavc61.19.101`）、视频约 25 Mbps、AAC 48k 立体声。容器/码流没有抖音转码指纹（无 `Lavf58.76.100`、无 `ByteVC1`/`bvc0ot`）→ 平台下发的是上传端原始字节。
+
+容器布局：
+
+```text
+ftyp(mp42/512/mp42iso2avc1mp41) | free(旧 moov, 同尺寸) | free 8 | mdat | moov(新)
+```
+
+- 旧 moov 与新 moov 的 `mvhd`、两条 `trak` **逐字节相同**；唯一差异是 `udta` +100 B。
+- 新 `udta` = 原 `udta`（HandBrake 的 `©too`）+ 新增 `meta/hdlr(mdir)/ilst/©cmt = "Patched by Compressbase"`。
+- 无 ghost 样本、无音频改动、`stts/stsz/stco/stsc` 全部未动。
+
+`compressbase.py` 实现了该变换。把两份样本反推成输入（`ftyp + moov + free 8 + mdat`）后重跑，输出与原文件**逐字节相同**（`cmp` 无差异）。
+
+含义：
+
+- 这是第三类有效方法：**只做 moov 后置 + 一个 `udta` 标签**，不碰样本表。2026-12-08 的 1080p60 25 Mbps 实拍样本就是这样拿到 original-only 的。
+- 之前干净的 faststart 1080p60 25 Mbps 被转码成 720p 梯子（7.11）；Compressbase 样本同规格却保留原文件 → **moov 后置本身很可能是闸门触发条件之一**，需要用同源文件验证。
+- 与 TikQuick 的区别：TikQuick 还有音频尾部 4 个空壳；Compressbase 完全没有。
+- 2026-12-08 把第二条下载件原样复传到测试号（aweme `7716871289838882048`），仍是 `original_1080_0`，下发 48,672,910 B、MD5 `dc57a3e3…` 与下载件一致。但同内容可能已经存在，无法排除去重，**不能当作布局验证**。
+
+---
+
+## 13. 变更记录
+
+- **2026-12-08**：分析 n1ko.amv 的两条下载样本，发现并逐字节复刻 **Compressbase**（moov 后置 + `©cmt` 标签，零 ghost，第 12 节）；新增 `compressbase.py` 和 README 说明。
+- **2026-11-20**：4K60 工程片透传验证（7.12）；120 fps 源降 60 fps 后 original-only，ghost 方法适用面扩展到 4K60 26 Mbps。
+- **2026-11-16**：版本对照、HDR/10-bit、码率扫描、ghost 放大、低规格、网页通道、干净文件合规等一系列实验（7.4–7.11）；确认 ghost 密度阈值、API 无画质开关、网页通道同样转码。
 - **2026-11-15（晚）**：复刻 TikQuick v25（第 10 节，逐字节验证）；下载并解析 4 个转码档位，反推输出模板、编码器（ByteVC1）、音频档位和码率模型（第 11 节）；修正 ghost 密度模型为“非必要条件”（3.3）。
 - **2026-11-15**：新增本笔记；补充 4K120 案例取证（`7687491288509222190`）、`-itsscale` 本地实测、ghost 比例表和下一轮实验矩阵。
 - **2026-11-13**：v2.0.3 复刻与站点容器归一化验证（commit `b1ed192`）。
